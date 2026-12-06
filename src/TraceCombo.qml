@@ -51,10 +51,11 @@ C.ComboBox {
         }
         background: Rectangle { color: comboItem.highlighted || comboItem.hovered ? "#344552" : "#1d2934" }
     }
+    readonly property var hostWindow: Window.window
     popup: C.Popup {
         y: control.height + 3
         width: control.width
-        scale: control.Window.window ? control.Window.window.uiScale : 1
+        scale: control.hostWindow ? control.hostWindow.uiScale : 1
         transformOrigin: C.Popup.TopLeft
         height: Math.min(contentItem.implicitHeight + 8, 320)
         padding: 4

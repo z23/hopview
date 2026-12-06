@@ -1,0 +1,3 @@
+module Hopview.Graphics
+GraphView 1.0 GraphView.qml
+LocalReceiver 1.0 LocalReceiver.qml

@@ -1031,7 +1031,7 @@ C.ApplicationWindow {
             color: "#15202a"
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14; spacing: 8
-                Rectangle { width: 6; height: 6; radius: 3; color: backend.running ? app.accent : app.faint }
+                Rectangle { implicitWidth: 6; implicitHeight: 6; radius: 3; color: backend.running ? app.accent : app.faint }
                 Caption {
                     Layout.fillWidth: true
                     text: app.exportStatus || (app.inputError ? "Enter a hostname or IP address." : backend.status || (backend.running ? "Collecting" : "Ready"))

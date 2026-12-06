@@ -145,9 +145,14 @@ Item {
             }
             onCanceled: clearRange()
             onExited: host.cursorFraction=-1
-            C.ToolTip.visible: containsMouse && !!track.sample && !pressed
+            readonly property var hoveredSample: containsMouse && !pressed ? track.sample : null
+            onHoveredSampleChanged: {
+                if (hoveredSample)
+                    C.ToolTip.show(track.detail(hoveredSample).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\n/g,"<br>"))
+                else
+                    C.ToolTip.hide()
+            }
             C.ToolTip.delay: 250
-            C.ToolTip.text: track.detail(track.sample).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\n/g,"<br>")
         }
     }
     Rectangle {anchors.bottom: parent.bottom; width: parent.width; height: 1; color: host.edge}

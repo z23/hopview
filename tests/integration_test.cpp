@@ -348,6 +348,36 @@ void Integration::diagnosticTracks() {
     auto mousePosition = [&](double fraction) {
         return graph->mapToScene({graph->width() * fraction, graph->height() / 2}).toPoint();
     };
+    auto activeTooltip = [&]() -> QObject * {
+        QObject *found = nullptr;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+            if (found) return;
+            if (auto *popup = item->parent();
+                popup && QString::fromLatin1(popup->metaObject()->className()).contains("ToolTip") &&
+                popup->property("visible").toBool()) {
+                found = popup;
+                return;
+            }
+            for (auto *child : item->childItems())
+                walk(child);
+        };
+        walk(ui.win->contentItem());
+        return found;
+    };
+    QTest::mouseMove(ui.win, mousePosition(0.05));
+    QTest::qWait(20);
+    QTest::mouseMove(ui.win, mousePosition(22000.0 / 99000.0));
+    QVERIFY(waitFor([&] {
+        auto *tip = activeTooltip();
+        return tip && tip->property("text").toString().contains("HTTP 503");
+    }, 1500));
+    QTest::mouseMove(ui.win, mousePosition(24000.0 / 99000.0));
+    QVERIFY(waitFor([&] {
+        auto *tip = activeTooltip();
+        return tip && tip->property("text").toString().contains("HTTP 200");
+    }, 1500));
+    QTest::mouseMove(ui.win, mousePosition(0.05));
+    QVERIFY(waitFor([&] { return activeTooltip() == nullptr; }, 1000));
     QTest::mousePress(ui.win, Qt::LeftButton, Qt::NoModifier, mousePosition(.17));
     QTest::mouseMove(ui.win, mousePosition(.31));
     QTest::mouseRelease(ui.win, Qt::LeftButton, Qt::NoModifier, mousePosition(.31));

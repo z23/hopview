@@ -26,6 +26,7 @@ jobs:
             qmake6 \
             qt6-base-dev \
             qt6-declarative-dev \
+            qt6-declarative-dev-tools \
             qml6-module-qtquick \
             qml6-module-qtquick-window \
             qml6-module-qtquick-controls \
@@ -40,6 +41,9 @@ jobs:
             python3
 
       - uses: actions/checkout@v4
+
+      - name: Lint QML files
+        run: python3 tests/qml-check.py
 
       - name: Build hopview and hopview-node
         run: JOBS="$(nproc)" bin/build

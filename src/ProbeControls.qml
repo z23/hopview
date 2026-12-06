@@ -28,6 +28,7 @@ TraceButton {
         iface.currentIndex = Math.max(0, iface.model.indexOf(previous))
         settings.open()
     }
+    readonly property var hostWindow: Window.window
     C.Popup {
         id: settings
         y: button.height + 4
@@ -35,7 +36,7 @@ TraceButton {
         width: 316
         padding: 14
         focus: true
-        scale: button.Window.window ? button.Window.window.uiScale : 1
+        scale: button.hostWindow ? button.hostWindow.uiScale : 1
         transformOrigin: Item.TopLeft
         background: Rectangle { color: "#1b2732"; radius: 5; border.color: "#425461" }
         contentItem: GridLayout {
