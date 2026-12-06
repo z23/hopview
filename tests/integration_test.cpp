@@ -96,6 +96,24 @@ bool reachable(QQuickItem *control) {
     return true;
 }
 
+bool clickItem(QQuickWindow *window, QQuickItem *control, Qt::MouseButton button = Qt::LeftButton) {
+    if (!window || !control || !waitFor([&] { return reachable(control); }, 2000))
+        return false;
+    QTest::mouseClick(window, button, Qt::NoModifier,
+                      control->mapToScene(control->boundingRect().center()).toPoint());
+    return true;
+}
+
+bool clickItem(QQuickWindow *window, const QString &name, Qt::MouseButton button = Qt::LeftButton) {
+    QQuickItem *control = nullptr;
+    if (!window || !waitFor([&] {
+            control = findItem(window->contentItem(), name);
+            return reachable(control);
+        }, 2000))
+        return false;
+    return clickItem(window, control, button);
+}
+
 struct Window {
     explicit Window(Backend &b) {
         engine.rootContext()->setContextProperty("backend", &b);
@@ -155,6 +173,7 @@ class Integration : public QObject {
     void replayWhileProbing();
     void firstVisibleReply();
     void backendFixes();
+    void clickWaitsForPopupLayout();
 };
 
 void Integration::pairedTraces() {
@@ -434,10 +453,7 @@ void Integration::probeSettings() {
     Backend backend(db);
     Window ui(backend);
     QVERIFY(ui.win && waitFor([&] { return ui.win->isExposed(); }));
-    auto *controls = findItem(ui.win->contentItem(), "probeControls");
-    QVERIFY(controls);
-    QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                      controls->mapToScene(controls->boundingRect().center()).toPoint());
+    QVERIFY(clickItem(ui.win, "probeControls"));
     QVERIFY(waitFor([&] { return findItem(ui.win->contentItem(), "probePort"); }));
     auto *method = findItem(ui.win->contentItem(), "probeProtocol");
     auto *port = findItem(ui.win->contentItem(), "probePort");
@@ -503,24 +519,16 @@ void Integration::alertControls() {
     QSignalSpy rendered(ui.win, &QQuickWindow::frameSwapped);
     ui.win->requestUpdate();
     QVERIFY(waitFor([&] { return !rendered.isEmpty(); }));
-    auto click = [&](const char *name) {
-        auto *item = findItem(ui.win->contentItem(), name);
-        if (!item) return false;
-        waitFor([&] { return reachable(item); }, 2000);
-        QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                          item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
-        return true;
-    };
-    QVERIFY(click("keepRecording"));
+    QVERIFY(clickItem(ui.win, "keepRecording"));
     QVERIFY(waitFor([&] { return b.backgroundEnabled(); }));
     QVERIFY(h.monitoringSettings()["background"].toBool());
     dialog->setProperty("loss", 25);
-    QVERIFY(click("saveAlertThresholds"));
+    QVERIFY(clickItem(ui.win, "saveAlertThresholds"));
     QVERIFY(waitFor([&] { return b.alertRules().contains(QString::number(open)); }));
     QCOMPARE(h.monitoringSettings()["rules"].toMap()[QString::number(open)].toMap()["loss"].toInt(), 25);
     // The alarm belongs to an archive. Its event opens precisely the historical
     // evidence without reactivating the collector.
-    QVERIFY(click("alertEvent1"));
+    QVERIFY(clickItem(ui.win, "alertEvent1"));
     QVERIFY(waitFor([&] { return b.sessionId() == id && fresh(b); }));
     QVERIFY(!b.live() && !b.running());
     QCOMPARE(b.focusStart(), base);
@@ -627,17 +635,11 @@ void Integration::tabControlsAndScale() {
         QCOMPARE(scale(), 1.0);
         QTest::keyClick(ui.win, Qt::Key_Equal, Qt::ControlModifier);
         QCOMPARE(scale(), raised);
-        auto clickControl = [&](QString name, Qt::MouseButton button) {
-            auto *item = findItem(ui.win->contentItem(), name);
-            QVERIFY2(item, qPrintable(name));
-            QTest::mouseClick(ui.win, button, Qt::NoModifier,
-                              item->mapToScene(item->boundingRect().center()).toPoint());
-        };
         // Close the background tab with middle-click and the selected tab with its X.
-        clickControl("sessionTab" + QString::number(first), Qt::MiddleButton);
+        QVERIFY(clickItem(ui.win, "sessionTab" + QString::number(first), Qt::MiddleButton));
         QVERIFY(waitFor([&] { return b.closedSessions().size() == 1; }));
         QCOMPARE(b.sessionId(), second);
-        clickControl("closeTab" + QString::number(second), Qt::LeftButton);
+        QVERIFY(clickItem(ui.win, "closeTab" + QString::number(second)));
         QVERIFY(waitFor([&] { return b.sessions().isEmpty() && !b.sessionId(); }));
         QVERIFY(b.snapshot().isEmpty());
         QCOMPARE(b.closedSessions().size(), 2);
@@ -651,17 +653,8 @@ void Integration::tabControlsAndScale() {
         QVERIFY(ui.win->property("uiScale").toReal() > 1.0);
         QVERIFY(b.sessions().isEmpty());
         QCOMPARE(b.closedSessions().size(), 2);
-        auto *button = findItem(ui.win->contentItem(), "reopenTraces");
-        QVERIFY(button && button->isVisible());
-        QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                          button->mapToScene(button->boundingRect().center()).toPoint());
-        QQuickItem *entry = nullptr;
-        QVERIFY(waitFor([&] {
-            entry = findItem(ui.win->contentItem(), "reopenTrace" + QString::number(first));
-            return reachable(entry);
-        }));
-        QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                          entry->mapToScene(entry->boundingRect().center()).toPoint());
+        QVERIFY(clickItem(ui.win, "reopenTraces"));
+        QVERIFY(clickItem(ui.win, "reopenTrace" + QString::number(first)));
         QVERIFY(waitFor([&] { return b.sessionId() == first && rowFor(b, hops).value("sent").toInt() > 0; }));
         QVERIFY(!b.running());
         QTest::keyClick(ui.win, Qt::Key_0, Qt::ControlModifier);
@@ -690,8 +683,7 @@ void Integration::routeHistory() {
     QCOMPARE(path->property("count").toInt(), hops);
     auto *show = findItem(ui.win->contentItem(), "showRouteEvent");
     QVERIFY(show && show->isEnabled());
-    QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                      show->mapToScene({show->width()/2, show->height()/2}).toPoint());
+    QVERIFY(clickItem(ui.win, show));
     QVERIFY(waitFor([&] { return !b.live() && fresh(b); }));
     QCOMPARE(b.viewStart(), base + 27000);
     QCOMPARE(b.viewEnd(), base + 32000);
@@ -1070,14 +1062,8 @@ void Integration::saveFocus() {
     QVERIFY(waitFor([&] { return ui.win->isExposed() && fresh(b); }));
     auto *dialog = ui.win->findChild<QObject *>("incidentExportDialog");
     QVERIFY(dialog && dialog->setProperty("currentFolder", QUrl::fromLocalFile(dir.path())));
-    auto *menu = findItem(ui.win->contentItem(), "traceActions");
-    QVERIFY(menu);
-    QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                      menu->mapToScene(menu->boundingRect().center()).toPoint());
-    auto *save = findItem(ui.win->contentItem(), "saveIncidentAction");
-    QVERIFY(save && save->isVisible());
-    QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                      save->mapToScene(save->boundingRect().center()).toPoint());
+    QVERIFY(clickItem(ui.win, "traceActions"));
+    QVERIFY(clickItem(ui.win, "saveIncidentAction"));
     QVERIFY(waitFor([&] { return dialog->property("visible").toBool(); }));
     QCOMPARE(dialog->property("fromMs").toLongLong(), start);
     QCOMPARE(dialog->property("throughMs").toLongLong(), end);
@@ -1116,8 +1102,7 @@ void Integration::saveFocus() {
     // On macOS clicking a button does not normally transfer keyboard focus.
     confirm->forceActiveFocus(Qt::TabFocusReason);
     QVERIFY(!name->hasActiveFocus());
-    QTest::mouseClick(picker, Qt::LeftButton, Qt::NoModifier,
-                      confirm->mapToScene(confirm->boundingRect().center()).toPoint());
+    QVERIFY(clickItem(picker, confirm));
     QVERIFY(waitFor([&] { return !result.isEmpty(); }));
     const auto outcome = result.takeFirst();
     QVERIFY2(outcome[0].toBool(), qPrintable(outcome[1].toString()));
@@ -1147,19 +1132,11 @@ void Integration::savedComparison() {
         Window ui(b);
         QVERIFY(ui.win && waitFor([&] { return ui.win->isExposed(); }));
         auto item = [&](const QString &key) { return findItem(ui.win->contentItem(), key); };
-        auto click = [&](QQuickItem *control) {
-            waitFor([&] { return reachable(control); }, 2000);
-            QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                              control->mapToScene(control->boundingRect().center()).toPoint());
-        };
-        QVERIFY(item("compareTargets"));
-        click(item("compareTargets"));
-        const auto choice = "compareChoice" + QString::number(peer);
-        QVERIFY(waitFor([&] { return item(choice) && item(choice)->isVisible(); }));
-        click(item(choice));
+        QVERIFY(clickItem(ui.win, "compareTargets"));
+        QVERIFY(clickItem(ui.win, "compareChoice" + QString::number(peer)));
         QVERIFY(waitFor([&] { return item("groupName") && item("groupName")->isVisible(); }));
         QVERIFY(item("groupName")->setProperty("text", "Gateway, ISP and service"));
-        click(item("saveGroup"));
+        QVERIFY(clickItem(ui.win, "saveGroup"));
         QVERIFY(waitFor([&] { return b.groupNames().size() == 1; }));
         QTest::keyClick(ui.win, Qt::Key_Escape);
         b.closeSession(peer);
@@ -1213,16 +1190,9 @@ void Integration::compareTargets() {
     QVERIFY(ui.win);
     QVERIFY(waitFor([&] { return ui.win->isExposed() && fresh(b); }));
     auto item = [&](const QString &name) { return findItem(ui.win->contentItem(), name); };
-    auto click = [&](QQuickItem *control) {
-        waitFor([&] { return reachable(control); }, 2000);
-        QTest::mouseClick(ui.win, Qt::LeftButton, Qt::NoModifier,
-                          control->mapToScene(control->boundingRect().center()).toPoint());
-    };
-    QVERIFY(item("compareTargets"));
-    click(item("compareTargets"));
+    QVERIFY(clickItem(ui.win, "compareTargets"));
     const auto peerKey = QString::number(peer);
-    QVERIFY(waitFor([&] { return item("compareChoice" + peerKey) != nullptr; }));
-    click(item("compareChoice" + peerKey));
+    QVERIFY(clickItem(ui.win, "compareChoice" + peerKey));
     QVERIFY(waitFor(
         [&] { return b.comparisonIds().contains(peer) && b.snapshot()["charts"].toList().size() == 2; }));
     QTest::keyClick(ui.win, Qt::Key_Escape);
@@ -1555,6 +1525,32 @@ void Integration::backendFixes() {
         QVERIFY(updated.wait());
         QVERIFY(waitFor([&] { return fresh(b) && peerSent() == 0; }));
     }
+}
+
+void Integration::clickWaitsForPopupLayout() {
+    QQmlApplicationEngine engine;
+    engine.loadData(R"QML(
+        import QtQuick
+        Window {
+            width: 240; height: 120; visible: true
+            property int clicks: 0
+            Rectangle {
+                x: 20; y: 20; width: 140; height: 0; clip: true
+                MouseArea {
+                    objectName: "deferredRow"
+                    width: 120; height: 30; y: 5
+                    onClicked: clicks += 1
+                }
+                Timer { interval: 60; running: true; onTriggered: parent.height = 40 }
+            }
+        }
+    )QML");
+    auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+    QVERIFY(win && waitFor([&] { return win->isExposed(); }));
+    auto *row = findItem(win->contentItem(), "deferredRow");
+    QVERIFY(row && row->isVisible() && !reachable(row));
+    QVERIFY(clickItem(win, "deferredRow"));
+    QCOMPARE(win->property("clicks").toInt(), 1);
 }
 } // namespace
 
