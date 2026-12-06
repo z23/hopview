@@ -31,10 +31,10 @@ using Clock = std::chrono::steady_clock;
 using Moment = Clock::time_point;
 using namespace std::chrono_literals;
 
-constexpr int maxHops = 30;
-constexpr int burst = 4;
-constexpr auto burstSpacing = 12ms;
-constexpr auto responseTimeout = 1500ms;
+constexpr int maxHops = probe_cadence::maxHops;
+constexpr int burst = probe_cadence::burst;
+constexpr auto burstSpacing = std::chrono::milliseconds(probe_cadence::burstSpacingMs);
+constexpr auto responseTimeout = std::chrono::milliseconds(probe_cadence::responseTimeoutMs);
 constexpr std::array<unsigned char, 4> udpMarker{'H', 'O', 'P', 'L'};
 
 struct Endpoint {
@@ -444,9 +444,7 @@ void LinuxProbeSession::tick() {
         // replaces this placeholder with a reply or a recorded timeout.
         r.values[0] = Sample{id_, r.wallMs, 0, {}, -2, false};
         sendProbe(roundId_, r, 0);
-        nextRound_ += interval_;
-        if (nextRound_ <= now)
-            nextRound_ = now + interval_; // Missed intervals do not produce catch-up traffic.
+        nextRound_ = probe_cadence::nextRoundDeadline(nextRound_, now, interval_);
     }
     auto wake = finishing_ ? now + responseTimeout : nextRound_;
     for (auto &[number, r] : rounds_) {

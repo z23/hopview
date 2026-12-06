@@ -14,10 +14,10 @@
 #include <utility>
 
 namespace {
-constexpr int maxHops = 30;
-constexpr int responseTimeoutMs = 1500;
-constexpr int burst = 4;
-constexpr int burstSpacingMs = 12;
+constexpr int maxHops = probe_cadence::maxHops;
+constexpr int responseTimeoutMs = probe_cadence::responseTimeoutMs;
+constexpr int burst = probe_cadence::burst;
+constexpr int burstSpacingMs = probe_cadence::burstSpacingMs;
 
 struct Round {
     qint64 stamp = 0;
@@ -125,6 +125,7 @@ private:
             actual_ = {{"resolvedAddress", address.toString()}, {"effectiveFamily", ipv6 ? 6 : 4},
                        {"effectiveProtocol", "icmp"}, {"effectivePort", 0}, {"flowMode", "icmp"}};
             clock_.start();
+            nextRound_ = clock_.elapsed();
             emit owner_->resolved(id_, address.toString(), "icmp", 0);
             if (!active_) return;
             emit owner_->status(id_, tr("%1 via ICMP").arg(address.toString()), false);
@@ -201,7 +202,7 @@ private:
             auto &r = rounds_[++round_];
             r.stamp = QDateTime::currentMSecsSinceEpoch();
             r.limit = limit_;
-            nextRound_ = now + interval_;
+            nextRound_ = probe_cadence::nextRoundDeadline(nextRound_, now, qint64(interval_));
             send(round_, r, 0);
             if (!active_) return;
         }

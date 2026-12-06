@@ -1,11 +1,15 @@
 #include "nativeecho.h"
 #include "probe.h"
+#include "probesession.h"
 #ifdef Q_OS_MACOS
 #include "macresolver.h"
 #include <QPointer>
 #endif
+#include <QElapsedTimer>
+#include <QThread>
 #include <QTimer>
 #include <QtTest>
+#include <chrono>
 
 namespace {
 const QString target = QStringLiteral("192.0.2.10"), router = QStringLiteral("192.0.2.1");
@@ -177,6 +181,57 @@ private slots:
         QCOMPARE(hops, QList<int>({255, 1}));
         QCOMPARE(script.discarded, QList<quint64>{endpoint});
         QCOMPARE(samples.size(), 0);
+    }
+
+    void roundCadenceDoesNotDrift() {
+        Probe probe;
+        QElapsedTimer clock;
+        QList<qint64> roundTimes;
+        QSignalSpy finished(&probe, &Probe::finished);
+        script.send = [&](quint64 token, int ttl, const NativeEcho::Reply &reply) {
+            if (ttl == 255) {
+                if (!clock.isValid()) clock.start();
+                roundTimes.append(clock.elapsed());
+                if (roundTimes.size() == 1) {
+                    // Delay the event loop across the second round's 250 ms deadline so round 2 wakes ~100 ms late.
+                    QTimer::singleShot(210, &probe, [] { QThread::msleep(140); });
+                } else if (roundTimes.size() == 3) {
+                    probe.finish(25);
+                }
+            }
+            reply(token, {target, 1.0, true, {}});
+        };
+        probe.start(25, target, 4, 250, "icmp");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 5000);
+        QCOMPARE(roundTimes.size(), 3);
+        QVERIFY2(roundTimes[1] >= 330, qPrintable(QString("Expected delayed round 2, got %1 ms").arg(roundTimes[1])));
+        // Round 3 must stay anchored to the 500 ms phase rather than drifting to round2 + 250 ms (~600 ms).
+        const qint64 gapAfterLateRound = roundTimes[2] - roundTimes[1];
+        QVERIFY2(gapAfterLateRound < 200,
+                 qPrintable(QString("Round 3 drifted after late round 2: t=%1, %2, %3 ms (gap %4 ms)")
+                                .arg(roundTimes[0]).arg(roundTimes[1]).arg(roundTimes[2]).arg(gapAfterLateRound)));
+    }
+
+    void roundDeadlineSchedule() {
+        using namespace std::chrono_literals;
+        using Clock = std::chrono::steady_clock;
+
+        // Repeated late wakeups stay locked to the original phase.
+        qint64 deadline = 0;
+        for (int i = 0; i < 4; ++i)
+            deadline = probe_cadence::nextRoundDeadline(deadline, qint64(i) * 250 + 40, qint64(250));
+        QCOMPARE(deadline, qint64(1000));
+
+        // Exact boundary and overdue stalls restart from now without emitting catch-up rounds.
+        QCOMPARE(probe_cadence::nextRoundDeadline(qint64(250), qint64(500), qint64(250)), qint64(750));
+        QCOMPARE(probe_cadence::nextRoundDeadline(qint64(250), qint64(900), qint64(250)), qint64(1150));
+
+        // Works identically with steady_clock time points used by LinuxProbeSession.
+        const auto start = Clock::now();
+        const auto afterLate = probe_cadence::nextRoundDeadline(start + 250ms, start + 340ms, 250ms);
+        QCOMPARE(afterLate, start + 500ms);
+        const auto afterStall = probe_cadence::nextRoundDeadline(start + 250ms, start + 800ms, 250ms);
+        QCOMPARE(afterStall, start + 1050ms);
     }
 };
 
