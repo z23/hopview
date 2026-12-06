@@ -32,7 +32,7 @@ TraceButton {
     C.Popup {
         id: settings
         y: button.height + 4
-        x: button.Window.window ? Math.min(0, (button.Window.window.width - button.mapToItem(null, 0, 0).x) / scale - width) : 0
+        x: button.hostWindow ? Math.min(0, (button.hostWindow.width - button.mapToItem(null, 0, 0).x) / scale - width) : 0
         width: 316
         padding: 14
         focus: true
