@@ -26,6 +26,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <sqlite3.h>
 #include <algorithm>
 #include <cmath>
@@ -1541,14 +1542,15 @@ void Integration::clickWaitsForPopupLayout() {
                     width: 120; height: 30; y: 5
                     onClicked: clicks += 1
                 }
-                Timer { interval: 60; running: true; onTriggered: parent.height = 40 }
             }
         }
     )QML");
     auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
     QVERIFY(win && waitFor([&] { return win->isExposed(); }));
     auto *row = findItem(win->contentItem(), "deferredRow");
-    QVERIFY(row && row->isVisible() && !reachable(row));
+    QVERIFY(row && row->parentItem() && row->isVisible() && !reachable(row));
+    auto *container = row->parentItem();
+    QTimer::singleShot(60, container, [container] { container->setHeight(40); });
     QVERIFY(clickItem(win, "deferredRow"));
     QCOMPARE(win->property("clicks").toInt(), 1);
 }
