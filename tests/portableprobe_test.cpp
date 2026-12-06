@@ -194,7 +194,7 @@ private slots:
                 roundTimes.append(clock.elapsed());
                 if (roundTimes.size() == 1) {
                     // Delay the event loop across the second round's 250 ms deadline so round 2 wakes ~100 ms late.
-                    QTimer::singleShot(210, &probe, [] { QThread::msleep(140); });
+                    QTimer::singleShot(160, Qt::PreciseTimer, &probe, [] { QThread::msleep(190); });
                 } else if (roundTimes.size() == 3) {
                     probe.finish(25);
                 }
