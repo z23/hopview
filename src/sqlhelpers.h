@@ -3,6 +3,7 @@
 #include <QString>
 #include <sqlite3.h>
 #include <stdexcept>
+#include <string>
 
 namespace hopview_sql {
 inline void check(sqlite3 *db, int result) {
@@ -22,10 +23,7 @@ class Statement {
     ~Statement() { sqlite3_finalize(stmt_); }
     Statement(const Statement &) = delete;
     Statement &operator=(const Statement &) = delete;
-    void reset() { check(db_, sqlite3_reset(stmt_)); }
-    // sqlite3_reset repeats the error of a failed step, which its caller already reported.
-    // A statement that outlives one call must not carry that error into the next.
-    void recover() { sqlite3_reset(stmt_); }
+    void reset() { sqlite3_reset(stmt_); }
     void integer(int i, qint64 n) { check(db_, sqlite3_bind_int64(stmt_, i, n)); }
     void number(int i, double n) { check(db_, sqlite3_bind_double(stmt_, i, n)); }
     void string(int i, const QString &s) {
@@ -36,8 +34,11 @@ class Statement {
         const int result = sqlite3_step(stmt_);
         if (result == SQLITE_ROW)
             return true;
-        if (result != SQLITE_DONE)
-            check(db_, result);
+        if (result != SQLITE_DONE) {
+            const std::string message = sqlite3_errmsg(db_);
+            sqlite3_reset(stmt_);
+            throw std::runtime_error(message);
+        }
         return false;
     }
     qint64 integer(int i) const { return sqlite3_column_int64(stmt_, i); }

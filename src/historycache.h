@@ -26,7 +26,7 @@ struct History::Cache {
         if (!slot)
             slot.emplace(db_, sql);
         else
-            slot->recover();
+            slot->reset();
         return *slot;
     }
 

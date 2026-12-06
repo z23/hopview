@@ -912,6 +912,37 @@ void testStorageFailureHandling(const QTemporaryDir &dir) {
         require(h.append({{id, 3000, 1, "192.0.2.1", 1.0, false}}), "A failed write does not fail the next valid write");
     }
 
+    // 1b. Any reused hopview_sql::Statement clears its step error automatically so callers using reset()
+    // (such as Spool's cached statements) never re-throw a prior failure on the next valid operation.
+    {
+        const auto file = dir.filePath("stmt-recover.sqlite");
+        sqlite3 *raw = nullptr;
+        require(sqlite3_open(file.toUtf8().constData(), &raw) == SQLITE_OK, "Open raw DB for statement recovery");
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> guard(raw, sqlite3_close);
+        hopview_sql::execute(raw, "CREATE TABLE items(id INTEGER PRIMARY KEY, body TEXT NOT NULL CHECK(length(body) > 0))");
+        hopview_sql::Statement insert(raw, "INSERT INTO items(body) VALUES(?)");
+        insert.reset();
+        insert.string(1, "first");
+        insert.next();
+        insert.reset();
+
+        bool threw = false;
+        try {
+            insert.string(1, "");
+            insert.next();
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        require(threw, "Failing step throws the constraint error");
+
+        insert.reset();
+        insert.string(1, "second");
+        insert.next();
+        insert.reset();
+        require(scalar(file, "SELECT count(*) FROM items") == 2,
+                "Reused Statement succeeds via reset() after a failed step");
+    }
+
     // 2. An operation that fails inside an outer transaction undoes its own writes.
     {
         const auto file = dir.filePath("nested.sqlite");
