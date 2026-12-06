@@ -86,7 +86,7 @@ def find_hover_tainted_properties(cleaned: str) -> set[str]:
         r"\b(?:readonly\s+)?property\s+(?:[A-Za-z_][A-Za-z0-9_<>.]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^\n;]+)",
         cleaned,
     ):
-        prop_bindings[match.group(1)] = identifiers(match.group(2))
+        prop_bindings.setdefault(match.group(1), set()).update(identifiers(match.group(2)))
 
     tainted = set(HOVER_PRIMITIVES)
     changed = True
@@ -99,6 +99,10 @@ def find_hover_tainted_properties(cleaned: str) -> set[str]:
     return tainted
 
 
+CONTINUATION_START = re.compile(r"^(?:\+|\?|:|&&|\|\||\.)")
+CONTINUATION_END = re.compile(r"(?:\+|\?|:|&&|\|\||\.)\s*$")
+
+
 def split_top_level_statements(body: str) -> list[tuple[int, str]]:
     """Split a QML object body into top-level statements with 0-based char offsets."""
     statements: list[tuple[int, str]] = []
@@ -106,6 +110,24 @@ def split_top_level_statements(body: str) -> list[tuple[int, str]]:
     depth_paren = 0
     depth_bracket = 0
     start = 0
+    can_continue = False
+
+    def emit(offset: int, chunk: str, sep: str) -> None:
+        nonlocal can_continue
+        if chunk:
+            if (
+                statements
+                and can_continue
+                and (CONTINUATION_START.match(chunk) or CONTINUATION_END.search(statements[-1][1]))
+            ):
+                prev_offset, prev_chunk = statements[-1]
+                statements[-1] = (prev_offset, f"{prev_chunk}\n{chunk}")
+            else:
+                statements.append((offset, chunk))
+            can_continue = sep == "\n"
+        elif sep == ";":
+            can_continue = False
+
     for i, ch in enumerate(body):
         if ch == "{":
             depth_brace += 1
@@ -120,13 +142,9 @@ def split_top_level_statements(body: str) -> list[tuple[int, str]]:
         elif ch == "]":
             depth_bracket = max(0, depth_bracket - 1)
         elif ch in ("\n", ";") and depth_brace == 0 and depth_paren == 0 and depth_bracket == 0:
-            chunk = body[start:i].strip()
-            if chunk:
-                statements.append((start, chunk))
+            emit(start, body[start:i].strip(), ch)
             start = i + 1
-    tail = body[start:].strip()
-    if tail:
-        statements.append((start, tail))
+    emit(start, body[start:].strip(), "")
     return statements
 
 
