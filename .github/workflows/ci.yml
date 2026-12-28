@@ -45,6 +45,9 @@ jobs:
       - name: Lint QML files
         run: python3 tests/qml-check.py
 
+      - name: Check SQLite RAII transaction usage
+        run: python3 tests/sql-check.py
+
       - name: Build hopview and hopview-node
         run: JOBS="$(nproc)" bin/build
 

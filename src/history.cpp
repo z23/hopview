@@ -1338,8 +1338,7 @@ bool History::routePage(qint64 session, RouteEvents &detector, qint64 &cursor, q
         return false;
     error_.clear();
     try {
-        std::optional<Transaction> tx;
-        if (sqlite3_get_autocommit(db_)) tx.emplace(db_, false);
+        OptionalTransaction tx(db_, false);
         if (cursor < 0 && until <= 0) {
             Statement end(db_, "SELECT max(t) FROM samples WHERE session=? AND hop=0");
             end.integer(1, session);
@@ -1394,7 +1393,7 @@ bool History::routePage(qint64 session, RouteEvents &detector, qint64 &cursor, q
             cursor = end;
             more = end < until && rounds.size() == pageSize;
         }
-        if (tx) tx->commit();
+        tx.commit();
         return true;
     } catch (const std::exception &e) {
         if (cache_)

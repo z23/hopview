@@ -13,11 +13,13 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <sqlite3.h>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 void require(bool pass, const char *msg) {
@@ -1358,6 +1360,77 @@ void testLazyOpenAndErrorReset(const QTemporaryDir &dir) {
     }
 }
 
+void testDiagnosticTransactionHandling(const QTemporaryDir &dir) {
+    const auto path = dir.filePath("diagnostic-tx.sqlite");
+    constexpr qint64 base = 1720000000000LL;
+    History history(path);
+    const auto id = history.createSession("edge.test", 4, 1000);
+    require(id > 0, "Create session for diagnostic transaction test");
+
+    auto makeRecord = [&](qint64 t, int status) {
+        return QVariantMap{{"kind", "service"},
+                           {"t", t},
+                           {"periodMs", 5000},
+                           {"event", ""},
+                           {"url", "https://example.test/"},
+                           {"address", "192.0.2.1"},
+                           {"family", 4},
+                           {"status", status},
+                           {"dns", 1.0},
+                           {"connect", 2.0},
+                           {"tls", 3.0},
+                           {"firstByte", 4.0},
+                           {"total", 10.0},
+                           {"error", ""}};
+    };
+
+    // Standalone appendDiagnostic() must start BEGIN IMMEDIATE so SQLite's busy_timeout
+    // waits for a brief concurrent WAL writer instead of failing a deferred read-to-write
+    // upgrade immediately with SQLITE_BUSY ("database is locked").
+    sqlite3 *locker = nullptr;
+    require(sqlite3_open_v2(path.toUtf8().constData(), &locker, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK,
+            "Open concurrent writer connection");
+    struct LockerGuard {
+        sqlite3 *db = nullptr;
+        ~LockerGuard() {
+            if (db) {
+                sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+                sqlite3_close(db);
+            }
+        }
+    } lockerGuard{locker};
+    require(sqlite3_exec(locker, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK,
+            "Acquire concurrent WAL write lock");
+    require(sqlite3_exec(locker,
+                         QString("INSERT INTO notes VALUES(%1,%2,'concurrent')").arg(id).arg(base).toUtf8().constData(),
+                         nullptr, nullptr, nullptr) == SQLITE_OK,
+            "Stage concurrent write");
+    lockerGuard.db = nullptr;
+    std::thread releaser([locker] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        sqlite3_exec(locker, "COMMIT", nullptr, nullptr, nullptr);
+        sqlite3_close(locker);
+    });
+    const bool appended = history.appendDiagnostic(id, makeRecord(base, 200));
+    const QString appendErr = history.error();
+    releaser.join();
+    require(appended,
+            QString("appendDiagnostic failed under brief WAL write contention: %1").arg(appendErr).toUtf8().constData());
+
+    // Nested inside withWriteTransaction(), a conflicting diagnostic write must roll back
+    // its own savepoint without losing earlier writes in the outer transaction.
+    bool conflictRejected = false;
+    const bool outerCommitted = history.withWriteTransaction([&] {
+        require(history.appendDiagnostic(id, makeRecord(base + 5000, 200)), "Append nested diagnostic");
+        conflictRejected = !history.appendDiagnostic(id, makeRecord(base, 503));
+    });
+    require(outerCommitted && conflictRejected, "Nested diagnostic conflict rolls back only its savepoint");
+    int count = 0;
+    require(history.eachDiagnostic(id, base, base + 10000, [&](const QVariantMap &) { ++count; }),
+            "Read diagnostics after nested transaction");
+    require(count == 2, "Both valid diagnostic records survived nested savepoint rollback");
+}
+
 void benchmark(const QString &file) {
     constexpr qint64 base = 1720012345000;
     constexpr int hops = 15, seconds = 86400;
@@ -1428,6 +1501,7 @@ int main(int argc, char **argv) {
             testUpgrade(dir.filePath("old.sqlite"));
             testReadOnlyAccess(dir);
             testLazyOpenAndErrorReset(dir);
+            testDiagnosticTransactionHandling(dir);
             std::cout << "History checks passed.\n";
         }
     } catch (const std::exception &e) {

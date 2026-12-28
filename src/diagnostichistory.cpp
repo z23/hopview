@@ -144,7 +144,6 @@ bool History::appendDiagnostic(qint64 id, const QVariantMap &record) {
     if (!openWritable())
         return false;
     error_.clear();
-    bool saving = false;
     try {
         const auto data = QJsonDocument(QJsonObject::fromVariantMap(record)).toJson(QJsonDocument::Compact);
         if (data.size() > 8192 || !validRecord(record))
@@ -154,15 +153,14 @@ bool History::appendDiagnostic(qint64 id, const QVariantMap &record) {
         const double score = kind == "service" ? record["total"].toDouble()
                                                : std::max(record["rx"].toDouble(), record["tx"].toDouble());
         const bool event = !record["event"].toString().isEmpty();
-        execute(db_, "SAVEPOINT diagnostic_sample");
-        saving = true;
+        OptionalTransaction tx(db_, true);
         Statement expired(db_, "SELECT 1 FROM retention WHERE raw_before>?2 AND NOT EXISTS("
                                "SELECT 1 FROM retention_pins WHERE session=?1 AND ?2 BETWEEN start_ms AND end_ms) "
                                "AND NOT EXISTS(SELECT 1 FROM imported_sessions WHERE session=?1)");
         expired.integer(1,id); expired.integer(2,t);
         if (expired.next()) {
             expired.reset();
-            execute(db_, "RELEASE diagnostic_sample");
+            tx.commit();
             return true;
         }
         Statement q(
@@ -198,12 +196,9 @@ bool History::appendDiagnostic(qint64 id, const QVariantMap &record) {
             if (!existing.next() || existing.string(0).toUtf8() != data)
                 throw std::runtime_error("Conflicting diagnostic observations share a timestamp.");
         }
-        execute(db_, "RELEASE diagnostic_sample");
+        tx.commit();
         return true;
     } catch (const std::exception &e) {
-        if (saving)
-            sqlite3_exec(db_, "ROLLBACK TO diagnostic_sample; RELEASE diagnostic_sample", nullptr, nullptr,
-                         nullptr);
         error_ = QString::fromUtf8(e.what());
         return false;
     }
