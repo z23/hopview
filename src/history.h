@@ -14,14 +14,14 @@ class RouteEvents;
 // Each worker owns its connection. Timestamps count milliseconds since 1970-01-01 00:00 UTC.
 class History {
   public:
+    enum class Access { ReadWrite, ReadOnly };
     struct Cache;
-    explicit History(QString path);
+    explicit History(QString path, Access access = Access::ReadWrite);
     ~History();
     History(const History &) = delete;
     History &operator=(const History &) = delete;
 
     bool open();
-    bool openReadOnly();
     QString error() const;
     qint64 createSession(QString target, int family, int intervalMs, QString protocol = QStringLiteral("auto"),
                        int port = 0, QString interfaceName = {}, int payloadBytes = 16, int dscp = 0, bool dontFragment = false);
@@ -89,6 +89,7 @@ class History {
     bool deleteGroup(const QString &name);
 
   private:
+    bool openWritable();
     Cache &cache();
     void invalidateIdentityCache();
     struct AlertState {
@@ -103,6 +104,7 @@ class History {
     void evaluateDestination(AlertState &s, qint64 timeMs, double rtt, QList<qint64> &eventIds);
     bool updateRouteIndex(qint64 session, qint64 firstNew);
     QString path_;
+    Access access_ = Access::ReadWrite;
     QString error_;
     sqlite3 *db_ = nullptr;
     std::unique_ptr<Cache> cache_;

@@ -1148,6 +1148,77 @@ void testStorageFailureHandling(const QTemporaryDir &dir) {
     }
 }
 
+void testReadOnlyAccess(const QTemporaryDir &dir) {
+    const auto path = dir.filePath("readonly-access.sqlite");
+    constexpr qint64 base = 1720000000000LL;
+    qint64 id = 0;
+    {
+        History seed(path);
+        id = seed.createSession("edge.test", 4, 1000);
+        require(id > 0, "Create session for read-only access test");
+        QVector<Sample> samples;
+        for (int i = 0; i < 20; ++i)
+            samples.append({id, base + i * 1000LL, 1, "192.0.2.1", 10.0 + (i % 4), true});
+        require(seed.append(samples), "Append samples for read-only access test");
+    }
+
+    // A read-only handle must never create a missing database.
+    const auto missing = dir.filePath("never-created.sqlite");
+    {
+        History absent(missing, History::Access::ReadOnly);
+        require(!absent.open(), "Read-only open fails on missing file");
+        require(!absent.error().isEmpty(), "Read-only open reports error on missing file");
+        require(!QFileInfo::exists(missing), "Read-only open does not create missing database");
+    }
+
+    // Hold SQLite's single write lock while read-only operations run concurrently under WAL.
+    sqlite3 *locker = nullptr;
+    require(sqlite3_open_v2(path.toUtf8().constData(), &locker, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK,
+            "Open write-lock connection");
+    const struct LockGuard {
+        sqlite3 *db;
+        ~LockGuard() {
+            sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+            sqlite3_close(db);
+        }
+    } guard{locker};
+    require(sqlite3_exec(locker, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK,
+            "Acquire SQLite write lock");
+
+    History reader(path, History::Access::ReadOnly);
+    require(!reader.sessions().isEmpty() && reader.error().isEmpty(), "Read-only sessions succeeds while writer locked");
+    const auto compared = reader.comparePeriods(id, base, base + 9000, base + 10000, base + 19000, [] { return false; });
+    require(!compared.isEmpty() && reader.error().isEmpty(), "Read-only comparePeriods succeeds while writer locked");
+    const auto csv = dir.filePath("readonly-export.csv");
+    require(reader.exportIncident(id, base, base + 19000, csv, true) && QFileInfo::exists(csv),
+            "Read-only exportIncident succeeds while writer locked");
+    const auto status = reader.storageStatus();
+    require(status["bytes"].toLongLong() > 0 && reader.error().isEmpty(),
+            "Read-only storageStatus succeeds while writer locked");
+    const auto backup = dir.filePath("readonly-backup.sqlite");
+    require(reader.onlineBackup(backup) && QFileInfo::exists(backup),
+            "Read-only onlineBackup succeeds while writer locked");
+
+    // Mutating methods must be rejected at the openWritable() gate on a read-only handle.
+    bool more = false;
+    require(reader.createSession("nope", 4, 1000) == 0 && reader.error().contains("read-only"),
+            "Read-only handle rejects createSession");
+    require(!reader.storeBaseline(id, "base", base, base + 9000, 10.0) && reader.error().contains("read-only"),
+            "Read-only handle rejects storeBaseline");
+    require(!reader.advanceRouteIndex(id, more) && reader.error().contains("read-only"),
+            "Read-only handle rejects advanceRouteIndex");
+    require(!reader.setRetention(1, 1) && reader.error().contains("read-only"),
+            "Read-only handle rejects setRetention");
+    require(!reader.pinInterval({id}, base, base + 9000) && reader.error().contains("read-only"),
+            "Read-only handle rejects pinInterval");
+    require(!reader.withWriteTransaction([] {}) && reader.error().contains("read-only"),
+            "Read-only handle rejects withWriteTransaction");
+    QList<qint64> groupSessions;
+    QList<int> groupHops;
+    require(!reader.openGroup("any", groupSessions, groupHops) && reader.error().contains("read-only"),
+            "Read-only handle rejects openGroup");
+}
+
 void benchmark(const QString &file) {
     constexpr qint64 base = 1720012345000;
     constexpr int hops = 15, seconds = 86400;
@@ -1216,6 +1287,7 @@ int main(int argc, char **argv) {
             testRouteEvents(dir.filePath("route-events.sqlite"));
             testDestinationAlerts(dir.filePath("alerts.sqlite"));
             testUpgrade(dir.filePath("old.sqlite"));
+            testReadOnlyAccess(dir);
             std::cout << "History checks passed.\n";
         }
     } catch (const std::exception &e) {

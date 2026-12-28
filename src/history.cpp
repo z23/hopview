@@ -642,7 +642,7 @@ qint64 insertSession(sqlite3 *db, const QString &target, int family, int interva
 }
 } // namespace
 
-History::History(QString path) : path_(std::move(path)) {
+History::History(QString path, Access access) : path_(std::move(path)), access_(access) {
 }
 History::~History() {
     cache_.reset();
@@ -668,7 +668,7 @@ QString History::error() const {
 }
 
 bool History::withWriteTransaction(const std::function<void()> &work) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -684,23 +684,29 @@ bool History::withWriteTransaction(const std::function<void()> &work) {
     }
 }
 
-bool History::openReadOnly() {
-    if (db_) return sqlite3_db_readonly(db_, "main") == 1;
-    if (sqlite3_open_v2(path_.toUtf8().constData(), &db_, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
-        sqlite3_busy_timeout(db_, 3000);
-        return true;
+bool History::openWritable() {
+    if (access_ == Access::ReadOnly) {
+        error_ = QStringLiteral("History is open read-only");
+        return false;
     }
-    error_ = QString::fromUtf8(sqlite3_errmsg(db_));
-    cache_.reset();
-    sqlite3_close(db_);
-    db_ = nullptr;
-    return false;
+    return open();
 }
 
 bool History::open() {
     if (db_)
         return true;
     error_.clear();
+    if (access_ == Access::ReadOnly) {
+        if (sqlite3_open_v2(path_.toUtf8().constData(), &db_, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+            sqlite3_busy_timeout(db_, 3000);
+            return true;
+        }
+        error_ = QString::fromUtf8(db_ ? sqlite3_errmsg(db_) : "Cannot open SQLite");
+        cache_.reset();
+        sqlite3_close(db_);
+        db_ = nullptr;
+        return false;
+    }
     if (path_ != ":memory:" && !QDir().mkpath(QFileInfo(path_).absolutePath())) {
         error_ = QStringLiteral("Cannot create history directory");
         return false;
@@ -731,7 +737,7 @@ bool History::open() {
 
 qint64 History::createSession(QString target, int family, int intervalMs, QString protocol, int port,
                               QString interfaceName, int payloadBytes, int dscp, bool dontFragment) {
-    if (!open())
+    if (!openWritable())
         return 0;
     error_.clear();
     try {
@@ -748,7 +754,7 @@ qint64 History::createSession(QString target, int family, int intervalMs, QStrin
 qint64 History::receiverSession(const QString &location, const QString &stream, const QString &target,
                                 int family, int intervalMs, const QString &protocol, int port,
                                 const QString &interfaceName, int payloadBytes, int dscp, bool dontFragment) {
-    if (!open()) return 0;
+    if (!openWritable()) return 0;
     error_.clear();
     try {
         OptionalTransaction tx(db_, true);
@@ -776,7 +782,7 @@ qint64 History::receiverSession(const QString &location, const QString &stream, 
 
 bool History::setSessionOrigin(qint64 id, const QString &location, const QString &resolvedAddress,
                                qint64 clockOffsetMs, qint64 clockErrorMs, qint64 lastReceivedMs, qint64 sampleThroughMs) {
-    if (!open()) return false;
+    if (!openWritable()) return false;
     error_.clear();
     try {
         OptionalTransaction tx(db_, true);
@@ -812,7 +818,7 @@ bool History::setSessionOrigin(qint64 id, const QString &location, const QString
 }
 
 bool History::setMeasurement(qint64 id, qint64 stamp, const QVariantMap &settings) {
-    if (!open()) return false;
+    if (!openWritable()) return false;
     try {
         const auto json = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact));
         Statement q(db_, "INSERT OR REPLACE INTO measurement_epochs(session,t,data) SELECT ?1,?2,?3 WHERE "
@@ -828,7 +834,7 @@ bool History::setMeasurement(qint64 id, qint64 stamp, const QVariantMap &setting
 }
 
 bool History::setInterval(qint64 id, int intervalMs) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -850,7 +856,7 @@ bool History::setInterval(qint64 id, int intervalMs) {
 }
 
 bool History::setTabClosed(qint64 id, bool closed) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -868,7 +874,7 @@ bool History::setTabClosed(qint64 id, bool closed) {
 }
 
 bool History::addNote(qint64 id, qint64 timeMs, QString text) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -935,7 +941,7 @@ QVariantList History::sessions(bool remoteOnly, qint64 onlyId) {
 
 bool History::append(const QVector<Sample> &samples, QList<qint64> *newEvents) {
     if (newEvents) newEvents->clear();
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     if (samples.isEmpty())

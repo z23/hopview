@@ -37,7 +37,8 @@ void Backend::storageAction(QString action, int rawDays, int summaryDays, QUrl f
     // Backups and expiry use a dedicated connection so a long snapshot does not
     // occupy the recording writer or the interactive viewport reader.
     m_exports.start([=, this] {
-        History store(m_historyPath);
+        const bool mutating = action == "save" || action == "pin";
+        History store(m_historyPath, mutating ? History::Access::ReadWrite : History::Access::ReadOnly);
         bool ok = store.open();
         QString message;
         if (ok && action == "save") {

@@ -185,7 +185,7 @@ void pruneSession(sqlite3 *db, qint64 sid, qint64 raw, qint64 summary, bool scop
 } // namespace
 
 bool History::setRetention(int rawDays, int summaryDays) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -205,7 +205,7 @@ bool History::setRetention(int rawDays, int summaryDays) {
 }
 
 bool History::pinInterval(QList<qint64> ids, qint64 from, qint64 through) {
-    if (!open())
+    if (!openWritable())
         return false;
     try {
         if (from < 0 || from > through || ids.isEmpty())
@@ -230,7 +230,7 @@ bool History::pinInterval(QList<qint64> ids, qint64 from, qint64 through) {
 }
 
 bool History::releasePin(qint64 id, qint64 from, qint64 through) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -281,7 +281,7 @@ QString History::retainedResolution(qint64 id, qint64 from, qint64 through) {
 }
 
 bool History::maintainStorage(qint64 now) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {

@@ -175,6 +175,7 @@ class Integration : public QObject {
     void firstVisibleReply();
     void backendFixes();
     void clickWaitsForPopupLayout();
+    void readOnlyWorkersDoNotBlockOnWriter();
 };
 
 void Integration::pairedTraces() {
@@ -1583,6 +1584,64 @@ void Integration::clickWaitsForPopupLayout() {
     QTimer::singleShot(60, container, [container] { container->setHeight(40); });
     QVERIFY(clickItem(win, "deferredRow"));
     QCOMPARE(win->property("clicks").toInt(), 1);
+}
+
+void Integration::readOnlyWorkersDoNotBlockOnWriter() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = dir.filePath("readonly-workers.sqlite");
+    constexpr qint64 base = 1720000000000LL;
+    History seed(path);
+    const auto s1 = seed.createSession("edge.test", 4, 1000);
+    QVERIFY(s1 > 0);
+    QVector<Sample> samples;
+    for (int i = 0; i < 20; ++i)
+        samples.append({s1, base + i * 1000LL, 1, "192.0.2.1", 12.0 + (i % 3), true});
+    QVERIFY(seed.append(samples));
+
+    Backend b(path);
+    b.selectSession(s1);
+    b.zoomToRange(base + 10000, base + 19000);
+    QVERIFY(waitFor([&] { return fresh(b); }));
+
+    sqlite3 *locker = nullptr;
+    QCOMPARE(sqlite3_open_v2(path.toUtf8().constData(), &locker, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+    const struct LockGuard {
+        sqlite3 *db;
+        ~LockGuard() {
+            sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+            sqlite3_close(db);
+        }
+    } guard{locker};
+    QCOMPARE(sqlite3_exec(locker, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    // Every read-only background worker must open the WAL database read-only and
+    // complete immediately without contending for SQLite's single write lock.
+    QSignalSpy compared(&b, &Backend::comparisonReady);
+    b.compareFocus(true);
+    QVERIFY2(compared.wait(1000), "compareFocus blocked on active SQLite writer");
+    QVERIFY2(compared.first().at(5).toString().isEmpty(), qPrintable(compared.first().at(5).toString()));
+    QVERIFY(!compared.first().at(0).toList().isEmpty());
+
+    const auto csvPath = dir.filePath("incident.csv");
+    QSignalSpy exported(&b, &Backend::incidentExported);
+    b.exportIncident(s1, base, base + 19000, QUrl::fromLocalFile(csvPath), true);
+    QVERIFY2(exported.wait(1000), "exportIncident blocked on active SQLite writer");
+    QVERIFY2(exported.first().at(0).toBool(), qPrintable(exported.first().at(1).toString()));
+    QVERIFY(QFileInfo::exists(csvPath));
+
+    QSignalSpy statusSpy(&b, &Backend::storageUpdated);
+    b.storageAction("status", 0, 0);
+    QVERIFY2(statusSpy.wait(1000), "storageAction(status) blocked on active SQLite writer");
+    QVERIFY2(statusSpy.first().at(1).toString().isEmpty(), qPrintable(statusSpy.first().at(1).toString()));
+    QVERIFY(statusSpy.first().at(0).toMap()["bytes"].toLongLong() > 0);
+
+    const auto backupPath = dir.filePath("backup.sqlite");
+    QSignalSpy backupSpy(&b, &Backend::storageUpdated);
+    b.storageAction("backup", 0, 0, QUrl::fromLocalFile(backupPath));
+    QVERIFY2(backupSpy.wait(1000), "storageAction(backup) blocked on active SQLite writer");
+    QCOMPARE(backupSpy.first().at(1).toString(), QStringLiteral("Backup saved."));
+    QVERIFY(QFileInfo::exists(backupPath));
 }
 } // namespace
 

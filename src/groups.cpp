@@ -23,7 +23,7 @@ QStringList History::groupNames() {
 
 bool History::saveGroup(QString name, const QList<qint64> &sessions, const QList<int> &hops,
                         QVariantMap view) {
-    if (!open())
+    if (!openWritable())
         return false;
     try {
         error_.clear();
@@ -60,7 +60,7 @@ bool History::saveGroup(QString name, const QList<qint64> &sessions, const QList
 }
 
 bool History::openGroup(const QString &name, QList<qint64> &sessions, QList<int> &hops, QVariantMap *view) {
-    if (!open())
+    if (!openWritable())
         return false;
     try {
         error_.clear();
@@ -94,7 +94,7 @@ bool History::openGroup(const QString &name, QList<qint64> &sessions, QList<int>
 }
 
 bool History::deleteGroup(const QString &name) {
-    if (!open())
+    if (!openWritable())
         return false;
     try {
         error_.clear();

@@ -512,7 +512,7 @@ bool History::exportIncident(qint64 id, qint64 from, qint64 through, const QStri
 }
 
 bool History::markImported(qint64 id, qint64 correction) {
-    if (!open())
+    if (!openWritable())
         return false;
     try {
         Statement add(db_, "INSERT OR REPLACE INTO imported_sessions VALUES(?,?)");
@@ -527,7 +527,7 @@ bool History::markImported(qint64 id, qint64 correction) {
 }
 
 bool History::adoptIncident(const QString &database, QList<qint64> &ids, qint64 from, qint64 through) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {

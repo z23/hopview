@@ -66,8 +66,8 @@ Backend::Backend(const QString &file, QObject *parent) : QObject(parent), m_hist
         QMetaObject::invokeMethod(
             m_readContext,
             [&] {
-                m_reader = std::make_unique<History>(file);
-                m_ready = m_reader->openReadOnly();
+                m_reader = std::make_unique<History>(file, History::Access::ReadOnly);
+                m_ready = m_reader->open();
                 if (!m_ready)
                     m_status = m_reader->error();
             },
@@ -345,7 +345,7 @@ void Backend::exportIncident(qint64 id, qint64 from, qint64 through, QUrl file, 
     QList<int> hops;
     for (const auto &hop : pinned) hops.append(hop.toInt());
     m_exports.start([this, id, from, through, path, csv, members, hops] {
-        History reader(m_historyPath);
+        History reader(m_historyPath, History::Access::ReadOnly);
         const bool ok = reader.exportIncident(id, from, through, path, csv, members, hops);
         const auto message = ok ? tr("Saved incident to %1").arg(path) : reader.error();
         QMetaObject::invokeMethod(this, [this, ok, message] { emit incidentExported(ok, message); });

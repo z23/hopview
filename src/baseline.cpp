@@ -225,7 +225,7 @@ QVariantList History::namedBaselines() {
 }
 
 bool History::storeBaseline(qint64 id, QString name, qint64 from, qint64 through, double p95) {
-    if (!open()) return false;
+    if (!openWritable()) return false;
     try {
         if (name.trimmed().isEmpty() || name.size() > 100 || from < 0 || through < from)
             throw std::runtime_error("Invalid baseline name or interval.");

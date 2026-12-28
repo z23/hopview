@@ -89,7 +89,7 @@ void Backend::compareIntervals(qint64 from, qint64 end) {
         const auto cancelled = [=, this] { return m_baselineVersion.load() != request; };
         if (cancelled())
             return;
-        History h(m_historyPath);
+        History h(m_historyPath, History::Access::ReadOnly);
         QVariantList rows;
         QString error;
         if (from < 0 || end < from)

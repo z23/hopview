@@ -76,7 +76,7 @@ bool validIdentity(const QVariantMap &info) {
 } // namespace
 
 bool History::importInventory(const QString &path) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -253,7 +253,7 @@ QVariantMap History::networkIdentity(qint64 id, const QString &address) {
 }
 
 bool History::captureIdentity(qint64 id, const QString &address, const QVariantMap &info) {
-    if (!open())
+    if (!openWritable())
         return false;
     try {
         const QHostAddress host(address);

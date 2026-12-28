@@ -160,7 +160,7 @@ bool History::advanceRouteIndex(qint64 id, bool &more, bool *updated) {
     more = false;
     if (updated)
         *updated = false;
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -210,7 +210,7 @@ bool History::readIndexedRoutes(qint64 id, qint64 &cursor, QVariantList &events,
 bool History::indexedRoutes(qint64 id, qint64 &cursor, QVariantList &events, bool &more) {
     events.clear();
     more = false;
-    if (!open())
+    if (!openWritable())
         return false;
     bool indexMore = false;
     if (!advanceRouteIndex(id, indexMore))

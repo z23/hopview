@@ -285,8 +285,8 @@ void Backend::requestFleet(qint64 from, qint64 through) {
     const auto request = ++m_fleetRequest;
     const auto recordings = m_sessions + m_closedSessions;
     m_exports.start([this, recordings, from, through, request] {
-        History reader(m_historyPath);
-        if (!reader.openReadOnly()) {
+        History reader(m_historyPath, History::Access::ReadOnly);
+        if (!reader.open()) {
             const auto error = reader.error();
             QMetaObject::invokeMethod(this, [=, this] {
                 if (request == m_fleetRequest.load()) emit fleetReady({}, from, through, error);
@@ -339,11 +339,11 @@ void Backend::copyIncidentSummary() {
     m_exports.start([=, this] {
         const auto cancelled = [this, request] { return m_summaryRequest.load() != request; };
         if (cancelled()) return;
-        History reader(m_historyPath);
+        History reader(m_historyPath, History::Access::ReadOnly);
         QStringList lines{QString("Hopview incident  %1 – %2").arg(utc(from), utc(through)),
                           QString("Baseline  %1 – %2").arg(utc(baseFrom), utc(baseEnd))};
         QString error;
-        if (!reader.openReadOnly()) error = reader.error();
+        if (!reader.open()) error = reader.error();
         for (const auto &v : members) {
             if (cancelled()) return;
             if (!error.isEmpty()) break;

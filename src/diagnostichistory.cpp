@@ -113,7 +113,7 @@ QVariantMap History::diagnosticsSettings() {
 }
 
 bool History::saveDiagnostics(qint64 id, const QString &url, const QString &device, int seconds) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     try {
@@ -141,7 +141,7 @@ bool History::saveDiagnostics(qint64 id, const QString &url, const QString &devi
 }
 
 bool History::appendDiagnostic(qint64 id, const QVariantMap &record) {
-    if (!open())
+    if (!openWritable())
         return false;
     error_.clear();
     bool saving = false;

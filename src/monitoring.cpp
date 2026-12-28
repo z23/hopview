@@ -52,7 +52,7 @@ QVariantMap History::monitoringSettings() {
 }
 
 bool History::saveBackground(bool enabled, const QSet<qint64> &active) {
-    if (!open()) return false;
+    if (!openWritable()) return false;
     error_.clear();
     try {
         Transaction tx(db_, true);
@@ -77,7 +77,7 @@ bool History::saveBackground(bool enabled, const QSet<qint64> &active) {
 }
 
 bool History::setAlertRule(qint64 id, double latency, double loss, int seconds) {
-    if (!open()) return false;
+    if (!openWritable()) return false;
     error_.clear();
     try {
         if (id <= 0 || !std::isfinite(latency) || !std::isfinite(loss) || latency < 0 || latency > 60000 ||
@@ -108,7 +108,7 @@ bool History::setAlertRule(qint64 id, double latency, double loss, int seconds) 
 }
 
 bool History::resetAlertWindow(qint64 id) {
-    if (!open()) return false;
+    if (!openWritable()) return false;
     try {
         Statement q(db_, "UPDATE alert_rules SET first=-1,sent=0,received=0,total=0,candidate=0,"
                          "candidate_since=-1 WHERE session=?");

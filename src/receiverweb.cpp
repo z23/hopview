@@ -41,7 +41,7 @@ QString peerKey(const QSslSocket *socket) {
 }
 
 Response query(History &history, const QUrl &url) {
-    if (!history.openReadOnly())
+    if (!history.open())
         return {"503 Service Unavailable", "text/plain", "History unavailable", {}};
     if (url.path() == "/api/sessions") {
         const auto sessions = history.sessions(true);
@@ -116,7 +116,7 @@ class Viewer final : public QTcpServer {
             }
         }
         if (!reader)
-            reader = std::make_unique<History>(database_);
+            reader = std::make_unique<History>(database_, History::Access::ReadOnly);
         return reader;
     }
 
