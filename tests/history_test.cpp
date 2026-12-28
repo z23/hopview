@@ -1219,6 +1219,145 @@ void testReadOnlyAccess(const QTemporaryDir &dir) {
             "Read-only handle rejects openGroup");
 }
 
+void testLazyOpenAndErrorReset(const QTemporaryDir &dir) {
+    const auto path = dir.filePath("lazy-open-error-reset.sqlite");
+    constexpr qint64 base = 1720000000000LL;
+    qint64 id = 0;
+    const QVariantMap identity{{"prefix", "192.0.2.0/24"}, {"asn", "AS64496"}, {"pop", "SYD"},
+                               {"peer", "Edge"}, {"circuit", "C1"}, {"source", "test"},
+                               {"updated", "2026-01-01T00:00:00Z"}};
+    {
+        History seed(path);
+        id = seed.createSession("edge.test", 4, 1000);
+        require(id > 0, "Create session for lazy-open/error-reset test");
+        QVector<Sample> samples;
+        for (int i = 0; i < 10; ++i)
+            samples.append({id, base + i * 1000LL, 1, "192.0.2.1", 11.0 + i, true});
+        require(seed.append(samples), "Append samples");
+        require(seed.setMeasurement(id, base, {{"effectiveProtocol", "icmp"}}), "Record measurement");
+        require(seed.storeBaseline(id, "initial", base, base + 4000, 13.0), "Store baseline");
+        require(seed.captureIdentity(id, "192.0.2.1", identity), "Capture identity");
+    }
+
+    // Every History entry point must open lazily on a fresh handle.
+    {
+        History h(path);
+        require(h.retainedDestination(id, base, base + 9000)["sent"].toInt() == 10 && h.error().isEmpty(),
+                "retainedDestination opens lazily");
+    }
+    {
+        History h(path);
+        require(h.retainedResolution(id, base, base + 9000) == "Raw probes" && h.error().isEmpty(),
+                "retainedResolution opens lazily");
+    }
+    {
+        History h(path);
+        require(h.networkIdentity(id, "192.0.2.1")["asn"].toString() == "AS64496" && h.error().isEmpty(),
+                "networkIdentity opens lazily");
+    }
+    {
+        History h(path);
+        require(!h.namedBaselines().isEmpty() && h.error().isEmpty(), "namedBaselines opens lazily");
+    }
+    {
+        History h(path);
+        require(!h.focusedMeasurement(id, base, base + 9000).isEmpty() && h.error().isEmpty(),
+                "focusedMeasurement opens lazily");
+    }
+    {
+        History h(path);
+        require(h.storageStatus()["bytes"].toLongLong() > 0 && h.error().isEmpty(),
+                "storageStatus opens lazily");
+    }
+
+    // A prior failed call on a reused History connection must never leave stale error() behind.
+    History reused(path);
+    require(reused.open(), "Open reused history");
+    auto seedError = [&] {
+        require(!reused.setRetention(-1, 0), "Seed failure on reused history");
+        require(!reused.error().isEmpty(), "Failure populated error()");
+    };
+    auto checkClears = [&](const char *name, const std::function<void()> &call) {
+        seedError();
+        call();
+        require(reused.error().isEmpty(),
+                QString("Stale error leaked after %1: %2").arg(name, reused.error()).toUtf8().constData());
+    };
+    checkClears("open", [&] { require(reused.open(), "reused.open()"); });
+    checkClears("setMeasurement", [&] {
+        require(reused.setMeasurement(id, base + 1000, {{"effectiveProtocol", "icmp"}}), "setMeasurement");
+    });
+    checkClears("namedBaselines", [&] { require(!reused.namedBaselines().isEmpty(), "namedBaselines"); });
+    checkClears("storeBaseline", [&] {
+        require(reused.storeBaseline(id, "second", base, base + 5000, 14.0), "storeBaseline");
+    });
+    checkClears("focusedMeasurement", [&] {
+        require(!reused.focusedMeasurement(id, base, base + 9000).isEmpty(), "focusedMeasurement");
+    });
+    checkClears("resetAlertWindow", [&] { require(reused.resetAlertWindow(id), "resetAlertWindow"); });
+    checkClears("networkIdentity", [&] {
+        require(reused.networkIdentity(id, "192.0.2.1")["asn"].toString() == "AS64496", "networkIdentity");
+    });
+    checkClears("networkIdentity(empty)", [&] {
+        require(reused.networkIdentity(id, {}).isEmpty(), "networkIdentity empty");
+    });
+    checkClears("captureIdentity", [&] {
+        require(reused.captureIdentity(id, "192.0.2.2", identity), "captureIdentity");
+    });
+    checkClears("pinInterval", [&] { require(reused.pinInterval({id}, base, base + 9000), "pinInterval"); });
+    checkClears("retainedDestination", [&] {
+        require(reused.retainedDestination(id, base, base + 9000)["sent"].toInt() == 10, "retainedDestination");
+    });
+    checkClears("retainedResolution", [&] {
+        require(reused.retainedResolution(id, base, base + 9000) == "Raw probes", "retainedResolution");
+    });
+    checkClears("storageStatus", [&] {
+        require(reused.storageStatus()["bytes"].toLongLong() > 0, "storageStatus");
+    });
+    checkClears("markImported", [&] { require(reused.markImported(id, 0), "markImported"); });
+
+    // Same guarantee on a read-only connection after a rejected write attempt.
+    History ro(path, History::Access::ReadOnly);
+    require(ro.open(), "Open read-only history");
+    require(!ro.setRetention(-1, 0) && !ro.error().isEmpty(), "Seed error on read-only history");
+    require(ro.open() && ro.error().isEmpty(), "open() clears stale error on read-only history");
+    require(!ro.setRetention(-1, 0) && !ro.error().isEmpty(), "Re-seed error on read-only history");
+    require(!ro.sessions().isEmpty() && ro.error().isEmpty(), "sessions() clears stale error on read-only history");
+
+    // Public read helpers must catch SQLite errors rather than throwing uncaught exceptions,
+    // and internal callers must surface the underlying SQLite error instead of masking or clearing it.
+    const auto brokenPath = dir.filePath("missing-retention.sqlite");
+    {
+        History seed(brokenPath);
+        const auto brokenId = seed.createSession("broken.test", 4, 1000);
+        require(brokenId > 0, "Create session for missing-table test");
+        require(seed.setMeasurement(brokenId, base, {{"effectiveProtocol", "icmp"}}), "Record measurement for broken db");
+    }
+    {
+        sqlite3 *db = nullptr;
+        require(sqlite3_open_v2(brokenPath.toUtf8().constData(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK,
+                "Open broken db");
+        const int dropped = sqlite3_exec(db, "DROP TABLE retention; DROP TABLE inventory_lengths;", nullptr, nullptr, nullptr);
+        sqlite3_close(db);
+        require(dropped == SQLITE_OK, "Drop retention and inventory_lengths tables");
+    }
+    {
+        History broken(brokenPath, History::Access::ReadOnly);
+        require(broken.networkIdentity(1, "192.0.2.1").isEmpty() && broken.error().contains("no such table"),
+                "networkIdentity catches SQLite errors cleanly");
+        require(broken.retainedResolution(1, base, base + 9000).isEmpty() && broken.error().contains("no such table"),
+                "retainedResolution catches SQLite errors cleanly");
+        const auto cmp = broken.comparePeriods(1, base, base + 4000, base + 5000, base + 9000, [] { return false; });
+        require(cmp.isEmpty() && broken.error().contains("no such table"),
+                "comparePeriods surfaces underlying SQLite error instead of expired-probes message");
+        require(broken.destinationP95(1, base, base + 9000) < 0 && broken.error().contains("no such table"),
+                "destinationP95 surfaces underlying SQLite error");
+        broken.view(1, base, base + 9000, base, base + 9000, {}, 100);
+        require(broken.error().contains("no such table"),
+                "view does not clear retainedResolution SQLite error on subsequent queries");
+    }
+}
+
 void benchmark(const QString &file) {
     constexpr qint64 base = 1720012345000;
     constexpr int hops = 15, seconds = 86400;
@@ -1288,6 +1427,7 @@ int main(int argc, char **argv) {
             testDestinationAlerts(dir.filePath("alerts.sqlite"));
             testUpgrade(dir.filePath("old.sqlite"));
             testReadOnlyAccess(dir);
+            testLazyOpenAndErrorReset(dir);
             std::cout << "History checks passed.\n";
         }
     } catch (const std::exception &e) {

@@ -693,9 +693,9 @@ bool History::openWritable() {
 }
 
 bool History::open() {
+    error_.clear();
     if (db_)
         return true;
-    error_.clear();
     if (access_ == Access::ReadOnly) {
         if (sqlite3_open_v2(path_.toUtf8().constData(), &db_, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
             sqlite3_busy_timeout(db_, 3000);
@@ -1111,64 +1111,77 @@ bool History::append(const QVector<Sample> &samples, QList<qint64> *newEvents) {
     }
 }
 
-QVariantMap History::retainedDestination(qint64 id, qint64 from, qint64 through) {
-    if (!open())
-        return {};
+QVariantMap History::retainedDestinationQuery(qint64 id, qint64 from, qint64 through) {
     Reader reader(cache());
     Stats stats;
     reader.range(stats, id, 0, from, through);
     return {{"sent",stats.sent}, {"received",stats.received}, {"loss",stats.sent ? stats.loss() : -1.},
-            {"p95",-1.}, {"resolution", retainedResolution(id,from,through)}};
+            {"p95",-1.}, {"resolution", retainedResolutionQuery(id,from,through)}};
+}
+
+QVariantMap History::retainedDestination(qint64 id, qint64 from, qint64 through) {
+    if (!open())
+        return {};
+    try {
+        return retainedDestinationQuery(id, from, through);
+    } catch (const std::exception &e) {
+        error_ = QString::fromUtf8(e.what());
+        return {};
+    }
+}
+
+QVariantMap History::focusedMeasurementQuery(qint64 id, qint64 from, qint64 through) {
+    Statement q(db_, "SELECT t,data FROM measurement_epochs WHERE session=?1 AND t BETWEEN "
+                     "coalesce((SELECT max(t) FROM measurement_epochs WHERE session=?1 AND t<=?2),?2) AND ?3 ORDER BY t");
+    q.integer(1, id);
+    q.integer(2, from);
+    q.integer(3, through);
+    QVariantMap focused;
+    bool mixed = false, unknownClock = false;
+    QStringList flowModes;
+    qint64 firstEpoch = -1, low = std::numeric_limits<qint64>::max(), high = std::numeric_limits<qint64>::min();
+    while (q.next()) {
+        auto next = QJsonDocument::fromJson(q.string(1).toUtf8()).object().toVariantMap();
+        const auto flow = next["flowMode"].toString();
+        if (!flow.isEmpty() && !flowModes.contains(flow)) flowModes.append(flow);
+        const auto stamp = q.integer(0);
+        if (firstEpoch < 0) firstEpoch = stamp;
+        else if (!mixed) {
+            for (const auto &key : {"resolvedAddress", "effectiveProtocol", "effectivePort",
+                                    "effectiveInterface", "flowMode", "sourceAddress"})
+                mixed |= next.value(key) != focused.value(key);
+        }
+        const auto uncertainty = next.value("clockErrorMs", -1).toLongLong();
+        const auto offset = next.value("clockOffsetMs").toLongLong();
+        unknownClock |= uncertainty < 0;
+        if (uncertainty >= 0) {
+            low = std::min(low, offset - uncertainty);
+            high = std::max(high, offset + uncertainty);
+        }
+        focused = std::move(next);
+        focused["t"] = stamp;
+    }
+    if (focused.isEmpty()) return {};
+    bool partial = false;
+    if (firstEpoch > from) {
+        Statement unknown(db_, "SELECT 1 FROM samples WHERE session=? AND hop=0 AND t>=? AND t<? LIMIT 1");
+        unknown.integer(1,id);
+        unknown.integer(2,from);
+        unknown.integer(3,firstEpoch);
+        partial = unknown.next();
+    }
+    const auto offset = focused.value("clockOffsetMs").toLongLong();
+    focused["flowModes"] = flowModes;
+    focused["partial"] = partial;
+    focused["mixed"] = mixed;
+    focused["clockErrorMs"] = partial || unknownClock ? -1 : std::max(high-offset,offset-low);
+    return focused;
 }
 
 QVariantMap History::focusedMeasurement(qint64 id, qint64 from, qint64 through) {
     if (!open()) return {};
     try {
-        Statement q(db_, "SELECT t,data FROM measurement_epochs WHERE session=?1 AND t BETWEEN "
-                         "coalesce((SELECT max(t) FROM measurement_epochs WHERE session=?1 AND t<=?2),?2) AND ?3 ORDER BY t");
-        q.integer(1, id);
-        q.integer(2, from);
-        q.integer(3, through);
-        QVariantMap focused;
-        bool mixed = false, unknownClock = false;
-        QStringList flowModes;
-        qint64 firstEpoch = -1, low = std::numeric_limits<qint64>::max(), high = std::numeric_limits<qint64>::min();
-        while (q.next()) {
-            auto next = QJsonDocument::fromJson(q.string(1).toUtf8()).object().toVariantMap();
-            const auto flow = next["flowMode"].toString();
-            if (!flow.isEmpty() && !flowModes.contains(flow)) flowModes.append(flow);
-            const auto stamp = q.integer(0);
-            if (firstEpoch < 0) firstEpoch = stamp;
-            else if (!mixed) {
-                for (const auto &key : {"resolvedAddress", "effectiveProtocol", "effectivePort",
-                                        "effectiveInterface", "flowMode", "sourceAddress"})
-                    mixed |= next.value(key) != focused.value(key);
-            }
-            const auto uncertainty = next.value("clockErrorMs", -1).toLongLong();
-            const auto offset = next.value("clockOffsetMs").toLongLong();
-            unknownClock |= uncertainty < 0;
-            if (uncertainty >= 0) {
-                low = std::min(low, offset - uncertainty);
-                high = std::max(high, offset + uncertainty);
-            }
-            focused = std::move(next);
-            focused["t"] = stamp;
-        }
-        if (focused.isEmpty()) return {};
-        bool partial = false;
-        if (firstEpoch > from) {
-            Statement unknown(db_, "SELECT 1 FROM samples WHERE session=? AND hop=0 AND t>=? AND t<? LIMIT 1");
-            unknown.integer(1,id);
-            unknown.integer(2,from);
-            unknown.integer(3,firstEpoch);
-            partial = unknown.next();
-        }
-        const auto offset = focused.value("clockOffsetMs").toLongLong();
-        focused["flowModes"] = flowModes;
-        focused["partial"] = partial;
-        focused["mixed"] = mixed;
-        focused["clockErrorMs"] = partial || unknownClock ? -1 : std::max(high-offset,offset-low);
-        return focused;
+        return focusedMeasurementQuery(id, from, through);
     } catch (const std::exception &e) {
         error_ = QString::fromUtf8(e.what());
         return {};
@@ -1193,8 +1206,8 @@ QVariantMap History::view(qint64 id, qint64 start, qint64 end, qint64 focusStart
     focusEnd = std::clamp(focusEnd, focusStart, timeLimit);
     try {
         Transaction tx(db_, false);
-        result["resolution"] = retainedResolution(id,start,end);
-        result["measurement"] = focusedMeasurement(id, focusStart, focusEnd);
+        result["resolution"] = retainedResolutionQuery(id,start,end);
+        result["measurement"] = focusedMeasurementQuery(id, focusStart, focusEnd);
         Reader reader(cache());
         Statement labels(db_, "SELECT EXISTS(SELECT 1 FROM inventory_lengths) OR "
                               "EXISTS(SELECT 1 FROM captured_identity WHERE session=?)");
@@ -1218,7 +1231,7 @@ QVariantMap History::view(qint64 id, qint64 start, qint64 end, qint64 focusStart
             if (!s.sent && failure.isEmpty()) continue;
             rows << QVariantMap{{"hop", hop},
                                 {"address", s.address},
-                                {"firstAddress", s.firstAddress}, {"identity", hasLabels ? networkIdentity(id,s.address) : QVariantMap{}},
+                                {"firstAddress", s.firstAddress}, {"identity", hasLabels ? networkIdentityQuery(id,s.address) : QVariantMap{}},
                                 {"routeChanged", s.routeChanged},
                                 {"sent", s.sent},
                                 {"loss", s.sent ? s.loss() : -1.}, {"lastFailure", failure},

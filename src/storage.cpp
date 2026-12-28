@@ -213,7 +213,7 @@ bool History::pinInterval(QList<qint64> ids, qint64 from, qint64 through) {
         Transaction tx(db_, true);
         Statement q(db_, "INSERT OR IGNORE INTO retention_pins VALUES(?,?,?)");
         for (const auto id : ids) {
-            if (retainedResolution(id, from, through) != "Raw probes")
+            if (retainedResolutionQuery(id, from, through) != "Raw probes")
                 throw std::runtime_error("Raw probes have already expired in part of this interval.");
             q.reset();
             q.integer(1, id);
@@ -253,7 +253,7 @@ bool History::releasePin(qint64 id, qint64 from, qint64 through) {
     }
 }
 
-QString History::retainedResolution(qint64 id, qint64 from, qint64 through) {
+QString History::retainedResolutionQuery(qint64 id, qint64 from, qint64 through) {
     Statement q(db_, "SELECT raw_before,summary_before,first_ms,last_ms FROM retention,sessions s "
                      "WHERE retention.id=1 AND s.id=?1 AND NOT EXISTS "
                      "(SELECT 1 FROM imported_sessions WHERE session=?1)");
@@ -278,6 +278,17 @@ QString History::retainedResolution(qint64 id, qint64 from, qint64 through) {
             return "Raw probes";
     }
     return missing < q.integer(1) ? "Includes expired history" : "Includes 10-second summaries";
+}
+
+QString History::retainedResolution(qint64 id, qint64 from, qint64 through) {
+    if (!open())
+        return {};
+    try {
+        return retainedResolutionQuery(id, from, through);
+    } catch (const std::exception &e) {
+        error_ = QString::fromUtf8(e.what());
+        return {};
+    }
 }
 
 bool History::maintainStorage(qint64 now) {

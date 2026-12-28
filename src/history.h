@@ -90,6 +90,10 @@ class History {
 
   private:
     bool openWritable();
+    QString retainedResolutionQuery(qint64 id, qint64 from, qint64 through);
+    QVariantMap retainedDestinationQuery(qint64 id, qint64 from, qint64 through);
+    QVariantMap focusedMeasurementQuery(qint64 id, qint64 from, qint64 through);
+    QVariantMap networkIdentityQuery(qint64 id, const QString &address);
     Cache &cache();
     void invalidateIdentityCache();
     struct AlertState {

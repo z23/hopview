@@ -408,13 +408,15 @@ bool History::exportIncident(qint64 id, qint64 from, qint64 through, const QStri
         QHash<qint64, QVariantMap> available;
         for (auto entry : sessions())
             available.insert(entry.toMap().value("id").toLongLong(), entry.toMap());
+        if (!error_.isEmpty())
+            throw std::runtime_error(error_.toStdString());
         comparisons.prepend(id);
         require(comparisons.size() == QSet<qint64>(comparisons.begin(), comparisons.end()).size(),
                 "Duplicate incident trace.");
         QJsonArray traces;
         for (const auto member : comparisons) {
             require(available.contains(member), "Recording could not be found.");
-            require(retainedResolution(member,from,through) == "Raw probes",
+            require(retainedResolutionQuery(member,from,through) == "Raw probes",
                     "Part of the selected recording has expired raw probes. Choose a retained interval for raw export.");
             QJsonObject meta;
             const auto &session = available[member];
@@ -422,7 +424,7 @@ bool History::exportIncident(qint64 id, qint64 from, qint64 through, const QStri
                  {"target", "family", "intervalMs", "protocol", "port", "interfaceName", "location",
                   "resolvedAddress", "clockOffsetMs", "clockErrorMs", "lastReceivedMs", "manualCorrectionMs","payloadBytes","dscp","dontFragment"})
                 meta.insert(key, QJsonValue::fromVariant(session.value(key)));
-            const auto first = focusedMeasurement(member,from,from);
+            const auto first = focusedMeasurementQuery(member,from,from);
             if (!first.isEmpty()) {
                 for (const auto &key : {"resolvedAddress","clockOffsetMs","clockErrorMs"})
                     if (first.contains(key)) meta[key] = QJsonValue::fromVariant(first.value(key));
@@ -449,7 +451,7 @@ bool History::exportIncident(qint64 id, qint64 from, qint64 through, const QStri
                     if (seenAddresses.contains(addr))
                         continue;
                     seenAddresses.insert(addr);
-                    const auto info = networkIdentity(member, addr);
+                    const auto info = networkIdentityQuery(member, addr);
                     if (!info.isEmpty())
                         identities.insert(addr, QJsonObject::fromVariantMap(info));
                 }

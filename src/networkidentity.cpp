@@ -156,8 +156,8 @@ bool History::importInventory(const QString &path) {
     }
 }
 
-QVariantMap History::networkIdentity(qint64 id, const QString &address) {
-    if (address.isEmpty() || !open())
+QVariantMap History::networkIdentityQuery(qint64 id, const QString &address) {
+    if (address.isEmpty())
         return {};
     auto &c = cache();
     auto &verQ = c.stmt(c.dataVersionStmt, "PRAGMA data_version");
@@ -252,6 +252,18 @@ QVariantMap History::networkIdentity(qint64 id, const QString &address) {
     return storeCache(std::move(label));
 }
 
+QVariantMap History::networkIdentity(qint64 id, const QString &address) {
+    error_.clear();
+    if (address.isEmpty() || !open())
+        return {};
+    try {
+        return networkIdentityQuery(id, address);
+    } catch (const std::exception &e) {
+        error_ = QString::fromUtf8(e.what());
+        return {};
+    }
+}
+
 bool History::captureIdentity(qint64 id, const QString &address, const QVariantMap &info) {
     if (!openWritable())
         return false;
@@ -290,7 +302,7 @@ QVariantList History::responders(qint64 id, int hop, qint64 from, qint64 through
         while (q.next())
             rows << QVariantMap{{"address", q.string(0)},
                                 {"replies", q.integer(1)},
-                                {"identity", networkIdentity(id, q.string(0))}};
+                                {"identity", networkIdentityQuery(id, q.string(0))}};
     } catch (const std::exception &e) {
         error_ = QString::fromUtf8(e.what());
     }

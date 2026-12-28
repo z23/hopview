@@ -157,7 +157,7 @@ QVariantList History::comparePeriods(qint64 id, qint64 a, qint64 b, qint64 c, qi
         const_cast<std::function<bool()> *>(&cancel));
     try {
         Transaction tx(db_, false);
-        if (retainedResolution(id,a,b) != "Raw probes" || retainedResolution(id,c,d) != "Raw probes")
+        if (retainedResolutionQuery(id,a,b) != "Raw probes" || retainedResolutionQuery(id,c,d) != "Raw probes")
             throw std::runtime_error("Exact percentiles and responder sets require raw probes in both intervals.");
         Statement settings(db_, "SELECT interval_ms FROM sessions WHERE id=?");
         settings.integer(1, id);
@@ -200,7 +200,7 @@ double History::destinationP95(qint64 id, qint64 from, qint64 through) {
     error_.clear();
     try {
         Transaction tx(db_, false);
-        if (retainedResolution(id,from,through) != "Raw probes")
+        if (retainedResolutionQuery(id,from,through) != "Raw probes")
             throw std::runtime_error("Exact p95 requires retained raw probes.");
         RoundClock clock(db_, id, 1000);
         const auto result = measure(db_, id, 0, {from, through}, clock);
@@ -251,8 +251,8 @@ QVariantMap History::destinationPeriods(qint64 id, qint64 from, qint64 through, 
         RoundClock clock(db_, id, interval.integer(0));
         if (baseFrom < 0) { baseFrom = std::max(0LL, from - (through - from + 1)); baseEnd = from - 1; }
         const auto stats = [&](qint64 a,qint64 b) {
-            return retainedResolution(id,a,b) == "Raw probes" ? measure(db_, id, 0, {a,b}, clock)
-                                                              : retainedDestination(id,a,b);
+            return retainedResolutionQuery(id,a,b) == "Raw probes" ? measure(db_, id, 0, {a,b}, clock)
+                                                                   : retainedDestinationQuery(id,a,b);
         };
         const auto baseline = stats(baseFrom,baseEnd);
         const auto current = stats(from,through);
